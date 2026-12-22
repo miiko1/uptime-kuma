@@ -80,9 +80,23 @@ docker compose up -d
 
 - **Web UI**: `https://uptime.miikonet.net` — the first run is a setup wizard: create the admin
   account, then add monitors (HTTP 200/latency, TCP port, ping, keyword, …) with alert channels.
-- **API**: Kuma has no official public REST API for monitors — the UI drives an internal API over
-  session cookies (DevTools → Network shows the `/api/...` calls; reusable with the session
-  cookie). What *is* documented:
+- **API — socket.io (how the UI actually works)**: Kuma has no official public REST API for
+  monitors; the UI drives an internal socket.io API at `/socket.io`. Verified client recipe:
+  - Use the **WEBSOCKET transport** — the polling transport drops the session (use
+    `io(url, {transport: ["websocket"]})` or `socket.io-client` defaults).
+  - `login(username, password, callback)` — pass an ack callback; without it the call no-ops.
+  - `getMonitorList(callback)` — takes ONLY the callback (no filter object); the list arrives as
+    a **`monitorList` event**, a dict keyed by monitor id (not as the call's return value).
+  - **Kuma 2 quirk**: socket `add` is broken (missing `children_i_ds` column → silent failure).
+    Insert monitors directly in the container's SQLite, then restart:
+    ```bash
+    docker exec uptime-kuma-uptime-kuma-1 sqlite3 /app/data/kuma.db \
+      "INSERT INTO monitor (...) SELECT <clone-from-existing> FROM monitor WHERE id=1;"
+    docker restart uptime-kuma-uptime-kuma-1
+    ```
+  - Monitor `type` is the **string** `'http'` (not the numeric `1`).
+  Monitors across the estate reference this instance (Caddy, Gitea, NAS, Proxmox, …).
+- **API — documented surfaces**:
   - **Prometheus metrics**: `GET /metrics` (verified: 401 until you enable it — Settings →
     Prometheus Metrics, then send `Authorization: Bearer <token>`).
   - **Public status pages**: create one under Status Pages; it renders at
